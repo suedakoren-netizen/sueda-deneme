@@ -1,0 +1,30 @@
+name: Stock Checker
+
+on:
+  schedule:
+    # Her 15 dakikada bir çalıştır (cron formatı)
+    - cron: '*/15 * * * *'
+  workflow_dispatch: # Manuel çalıştırma için
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Depoyu Koru
+        uses: actions/checkout@v3
+
+      - name: Python Kurulumu
+        uses: actions/setup-python@v4
+        with:
+          python-version: '3.10'
+
+      - name: Kütüphaneleri Kur
+        run: |
+          pip install -r requirements.txt
+
+      - name: Botu Çalıştır
+        env:
+          TELEGRAM_BOT_TOKEN: ${{ secrets.TELEGRAM_BOT_TOKEN }}
+          CHAT_ID: ${{ secrets.CHAT_ID }}
+        run: |
+          python main.py
