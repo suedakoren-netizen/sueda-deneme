@@ -3,12 +3,40 @@ import re
 import requests
 from bs4 import BeautifulSoup
 
+try:
+    from dotenv import load_dotenv
+    load_dotenv()
+except ImportError:
+    pass
+
 BOT_TOKEN = os.environ.get("BOT_TOKEN", "")
 CHAT_ID = os.environ.get("CHAT_ID", "")
-PRODUCT_URLS = [
-    u.strip()
-    for u in os.environ.get("PRODUCT_URLS", "").split(",")
-    if u.strip()
+
+DEFAULT_PRODUCTS = [
+    {
+        "name": "Oversize yarasa kollu ceket - Bershka",
+        "url": "https://www.bershka.com/tr/c0p226931531.html?colorId=800",
+    },
+    {
+        "name": "Suni süet tokalı çanta - Bershka",
+        "url": "https://www.bershka.com/tr/c0p242989284.html?colorId=600",
+    },
+    {
+        "name": "Suni süet dik yaka ceket - Bershka",
+        "url": "https://www.bershka.com/tr/c0p226926593.html?colorId=717",
+    },
+    {
+        "name": "Nefes alabilen ve hızlı kuruyan teknik kumaşlı askılı tişört - Bershka",
+        "url": "https://www.bershka.com/tr/c0p228309027.html?colorId=249",
+    },
+    {
+        "name": "Fermuarlı, kapüşonlu, suni kürk görünümlü hırka - Bershka (712)",
+        "url": "https://www.bershka.com/tr/c0p234047705.html?colorId=712",
+    },
+    {
+        "name": "Fermuarlı, kapüşonlu, suni kürk görünümlü hırka - Bershka (802)",
+        "url": "https://www.bershka.com/tr/c0p234047705.html?colorId=802",
+    },
 ]
 
 HEADERS = {
@@ -19,6 +47,17 @@ HEADERS = {
     ),
     "Accept-Language": "tr-TR,tr;q=0.9,en-US;q=0.8,en;q=0.7",
 }
+
+
+def get_products() -> list[dict]:
+    env_urls = [
+        u.strip()
+        for u in os.environ.get("PRODUCT_URLS", "").split(",")
+        if u.strip()
+    ]
+    if env_urls:
+        return [{"name": f"Ürün {i + 1}", "url": u} for i, u in enumerate(env_urls)]
+    return DEFAULT_PRODUCTS
 
 
 def send_telegram(message: str) -> None:
@@ -34,45 +73,47 @@ def send_telegram(message: str) -> None:
     print(f"Telegram yanıtı: {resp.status_code}")
 
 
-def check_page(url: str) -> str:
+def check_page(item: dict) -> tuple[str, bool]:
+    url = item["url"]
+    name = item["name"]
     try:
         resp = requests.get(url, headers=HEADERS, timeout=25)
     except requests.RequestException as exc:
-        return f"İstek hatası ({url}): {exc}"
+        return f"İstek hatası | {name}: {exc}", False
 
     if resp.status_code in (401, 403, 429):
-        return f"Engellendi ({resp.status_code}) - {url}"
+        return f"Engellendi ({resp.status_code}) | {name}", False
 
     if resp.status_code != 200:
-        return f"HTTP {resp.status_code} - {url}"
+        return f"HTTP {resp.status_code} | {name}", False
 
     soup = BeautifulSoup(resp.text, "html.parser")
-    title = soup.title.string.strip() if soup.title and soup.title.string else "Başlık yok"
+    title = soup.title.string.strip() if soup.title and soup.title.string else name
+    text = re.sub(r"\s+", " ", soup.get_text(" ", strip=True)).lower()
 
-    # Beden kısıtlaması olmadan sayfadaki olası stok/beden ifadelerini topla
-    text = re.sub(r"\s+", " ", soup.get_text(" ", strip=True))
-    in_stock_hints = []
-    for kw in ["stokta", "tükendi", "out of stock", "in stock", "sepete ekle", "add to cart"]:
-        if kw in text.lower():
-            in_stock_hints.append(kw)
-
-    summary = ", ".join(in_stock_hints) if in_stock_hints else "belirsiz/dinamik yükleniyor"
-    return f"{title} | İpuçları: {summary} | {url}"
+    hints = [
+        kw
+        for kw in ["stokta", "tükendi", "sold out", "out of stock", "in stock", "sepete ekle", "add to cart"]
+        if kw in text
+    ]
+    summary = ", ".join(hints) if hints else "belirsiz/dinamik yükleniyor"
+    return f"{title} | İpuçları: {summary} | {url}", True
 
 
 def main() -> None:
-    if not PRODUCT_URLS:
-        print("PRODUCT_URLS tanımlı değil. Kontrol edilecek URL yok.")
-        return
+    products = get_products()
+    results = []
+    valid_count = 0
 
-    results = [check_page(url) for url in PRODUCT_URLS]
-    for line in results:
+    for item in products:
+        line, ok = check_page(item)
+        results.append(line)
         print(line)
+        if ok:
+            valid_count += 1
 
-    # Sadece engellenmemiş veya anlamlı sonuç varsa tek özet göndermek istersen:
-    blocked = [r for r in results if r.startswith("Engellendi") or r.startswith("İstek hatası")]
-    if len(blocked) == len(results):
-        print("Tüm URL'ler engellendi veya hata verdi; Telegram bildirimi atlandı.")
+    if valid_count == 0:
+        print("Tüm ürünler engellendi veya hata verdi; Telegram bildirimi atlandı.")
         return
 
     send_telegram("Stok Kontrol Özeti:\n" + "\n".join(results))
